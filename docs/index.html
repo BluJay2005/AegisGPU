@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AegisGPU network simulation</title>
+<meta name="claude:search" content="An animated, step-by-step simulation of how a money laundering detector finds hidden networks in bank transfers. Press play or click the steps to watch circular flows, structuring and mule accounts light up on a graph, then click any account to see its risk score and reasons. Also shows measured CPU versus GPU speed. Resembles a fraud investigation graph explorer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* layout idea: audit-desk page, graph-paper canvas left, case notes right */
+  --bg:#F2F5F8;--panel:#FFFFFF;--ink:#14202B;--ink2:#4F5E6C;--line:#D3DAE1;--accent:#1F5FBF;--paper:#F8FAFC;
+  --red:#D62728;--orange:#F28C00;--hub:#8C1C13;--purple:#6A4C93;--blue:#1F77B4;--grey:#AEB7C0;--gridline:rgba(20,32,43,.06);
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  color-scheme:dark;--bg:#0E161E;--panel:#162230;--ink:#E7EDF3;--ink2:#9AA9B8;--line:#2A3846;--accent:#7DB1FF;--paper:#111C27;
+  --red:#FF6B6B;--orange:#FFB347;--hub:#E0574A;--purple:#B197DE;--blue:#5AB0F0;--grey:#566474;--gridline:rgba(231,237,243,.06);}}
+:root[data-theme="dark"]{
+  color-scheme:dark;--bg:#0E161E;--panel:#162230;--ink:#E7EDF3;--ink2:#9AA9B8;--line:#2A3846;--accent:#7DB1FF;--paper:#111C27;
+  --red:#FF6B6B;--orange:#FFB347;--hub:#E0574A;--purple:#B197DE;--blue:#5AB0F0;--grey:#566474;--gridline:rgba(231,237,243,.06);}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--body)}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;line-height:1.1}
+button{font:inherit;color:inherit}
+[hidden]{display:none!important}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{max-width:1180px;margin:0 auto;padding:28px 20px 8px;display:flex;flex-direction:column;gap:10px}
+.eyebrow{font:500 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink2)}
+.top h1{font-size:clamp(30px,5vw,50px);font-weight:700;letter-spacing:-.02em}
+.top p{margin:0;max-width:62ch;color:var(--ink2)}
+.tag{display:inline-block;font:500 12px/1 var(--mono);padding:6px 8px;border:1px solid var(--line);border-radius:4px;color:var(--ink2);background:var(--panel);width:max-content}
+</style>
+<header class="top">
+  <div class="eyebrow">AegisGPU · AML network analyzer</div>
+  <h1>Follow the money</h1>
+  <p>Banks are required to catch money laundering, but every single transfer looks innocent. The giveaway is the pattern the transfers make together. Watch the one-minute story below, then explore each pattern yourself.</p>
+  <span class="tag">Simulation on invented data, not real customers</span>
+</header>
+
+<style>
+.stage{max-width:1180px;margin:0 auto;padding:16px 20px;display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:860px){.stage{grid-template-columns:minmax(0,1fr)}}
+.board{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.canvaswrap{position:relative;background:var(--paper);background-image:linear-gradient(var(--gridline) 1px,transparent 1px),linear-gradient(90deg,var(--gridline) 1px,transparent 1px);background-size:28px 28px}
+canvas{display:block;width:100%;height:auto;touch-action:manipulation;cursor:default}
+.cap{display:none;margin:0;padding:10px 14px;border-top:1px solid var(--line);background:var(--ink);color:var(--bg);font-size:15px;font-weight:500}
+@media (max-width:640px){.cap{display:block}}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 14px;border-top:1px solid var(--line);font-size:13px;color:var(--ink2)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
+.btn{border:1px solid var(--line);background:var(--panel);padding:8px 14px;border-radius:6px;cursor:pointer;font-weight:500;min-height:40px}
+.btn:hover{border-color:var(--ink2)}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.steps{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap}
+.chip{width:40px;height:40px;border-radius:6px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font:500 14px var(--mono)}
+.chip[aria-current="step"]{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+</style>
+<style>
+.movie{max-width:1180px;margin:0 auto;padding:12px 20px 4px}
+.mvwrap{position:relative;background:#0A121A;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.mvwrap canvas{display:block;width:100%;height:auto;cursor:default}
+.mvbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;background:var(--panel);border-top:1px solid var(--line)}
+.chip.wide{width:auto;padding:0 12px;font:500 13px var(--body);height:40px}
+.mvbar .steps{margin-left:auto}
+.mvwrap:fullscreen,.mvwrap:-webkit-full-screen{background:#000;display:flex;flex-direction:column;justify-content:center;border:0;border-radius:0}
+.mvwrap:fullscreen canvas{width:min(100vw,calc(100vh*16/9));height:auto;margin:0 auto}
+.mvwrap:fullscreen .mvbar{position:absolute;left:0;right:0;bottom:0;background:rgba(10,18,26,.88);border-top:1px solid #243241;transition:opacity .25s}
+.mvwrap.idle .mvbar{opacity:0;pointer-events:none}.mvwrap.idle{cursor:none}
+.mvnote{margin:8px 2px 0;font-size:14px;color:var(--ink2)}
+.sect{max-width:1180px;margin:0 auto;padding:22px 20px 0}
+.sect h2{font-size:28px;font-weight:700;letter-spacing:-.01em;margin-bottom:4px}
+.sect p{margin:0;color:var(--ink2);max-width:70ch}
+</style>
+<section class="movie" aria-label="Animated story of how the detector finds laundering">
+  <div class="mvwrap" id="mvwrap">
+    <canvas id="mv" width="1280" height="720" role="img" aria-label="A one-minute animation. A network of bank accounts and transfers looks normal. The detector then finds three hidden patterns: a circular flow of about $60,000, eight payments just under the $10,000 reporting limit that are forwarded to a collector, and a new account that passes on 95 percent of a $31,400 deposit within 14 minutes. Every flagged account gets a score and written reasons."></canvas>
+    <div class="mvbar">
+      <button class="btn primary" id="mvplay" type="button">Pause</button>
+      <button class="btn" id="mvre" type="button">Restart</button>
+      <button class="btn" id="mvfs" type="button">Full screen</button>
+      <div class="steps" id="mvchips" role="group" aria-label="Jump to a scene"></div>
+    </div>
+  </div>
+  <p class="mvnote">About one minute, then it loops. Everything here is invented data.</p>
+</section>
+<div class="sect"><h2>Explore it step by step</h2><p>Pause on any pattern, read what normal looks like, and click an account to see its score and reasons.</p></div>
+<main class="stage">
+  <section class="board" aria-label="Transaction network">
+    <div class="canvaswrap"><canvas id="cv" width="1000" height="640" role="img" aria-label="Animated graph of bank accounts and transfers. Details are described in the panel beside it."></canvas></div>
+    <p class="cap" id="cap" hidden></p>
+    <div class="legend" aria-label="Legend">
+      <span><i class="dot" style="background:var(--red)"></i>Circular flow</span>
+      <span><i class="dot" style="background:var(--orange)"></i>Structuring feeder</span>
+      <span><i class="dot" style="background:var(--hub)"></i>Hub</span>
+      <span><i class="dot" style="background:var(--purple)"></i>Collector</span>
+      <span><i class="dot" style="background:var(--blue)"></i>New-account mule</span>
+      <span><i class="dot" style="background:var(--grey)"></i>Unflagged</span>
+    </div>
+    <div class="controls">
+      <button class="btn primary" id="play" type="button">Pause</button>
+      <button class="btn" id="back" type="button">Back</button>
+      <button class="btn" id="next" type="button">Next</button>
+      <div class="steps" id="chips" role="group" aria-label="Steps"></div>
+    </div>
+  </section>
+
+  <style>
+  .notes{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:20px;display:flex;flex-direction:column;gap:14px;min-height:420px}
+  .kicker{font:500 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink2)}
+  .notes h2{font-size:28px;font-weight:700;letter-spacing:-.01em}
+  .notes p{margin:0}
+  .rule{border-left:3px solid var(--accent);padding:2px 0 2px 12px;color:var(--ink2);font-size:15px;display:flex;flex-direction:column;gap:2px}
+  .rule b{font:500 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+  .contrast{display:flex;flex-direction:column;gap:8px}
+  .contrast>div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:6px;font-size:15px}
+  .contrast b{font:500 12px var(--mono);letter-spacing:.06em;text-transform:uppercase}
+  .cn{background:var(--paper);border:1px solid var(--line)}
+  .cn b{color:var(--ink2)}
+  .cs{background:color-mix(in srgb,var(--red) 11%,var(--panel));border:1px solid color-mix(in srgb,var(--red) 55%,var(--line))}
+  .cs b{color:var(--red)}
+  .facts{margin:0;padding:12px 14px;background:var(--paper);border:1px solid var(--line);border-radius:6px;font:400 13px/1.7 var(--mono);list-style:none;display:flex;flex-direction:column;gap:2px}
+  .rank{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
+  .rank button{width:100%;display:grid;grid-template-columns:48px 1fr 56px;gap:8px;align-items:center;text-align:left;border:1px solid var(--line);background:var(--paper);padding:6px 8px;border-radius:6px;cursor:pointer;font:400 13px var(--mono)}
+  .rank button:hover,.rank button[aria-pressed="true"]{border-color:var(--accent)}
+  .rank .s{font-weight:500;text-align:right}
+  .pick{border:1px dashed var(--line);border-radius:6px;padding:12px 14px;font-size:14px;color:var(--ink2)}
+  .pick b{color:var(--ink);font-family:var(--mono);font-weight:500}
+  .pick ul{margin:6px 0 0;padding-left:18px}
+  </style>
+  <aside class="notes" aria-live="polite">
+    <div class="kicker" id="kick"></div>
+    <h2 id="ttl"></h2>
+    <p id="body"></p>
+    <div class="contrast" id="contrast">
+      <div class="cn"><b id="nl"></b><span id="nt"></span></div>
+      <div class="cs"><b id="sl"></b><span id="st"></span></div>
+    </div>
+    <div class="rule"><b>How it is caught</b><span id="rule"></span></div>
+    <ul class="facts" id="facts"></ul>
+    <ol class="rank" id="rank" hidden></ol>
+    <div class="pick" id="pick">Click an account on the graph to see its score and reasons.</div>
+  </aside>
+</main>
+
+<style>
+.hood{max-width:1180px;margin:0 auto;padding:28px 20px 4px}
+.hood h2{font-size:30px;font-weight:700;letter-spacing:-.01em;margin-bottom:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:0;padding:0;list-style:none}
+.cards li{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:6px}
+.cards h3{font-size:19px;font-weight:700}
+.cards p{margin:0;color:var(--ink2);font-size:15px}
+.stack{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0;padding:0;list-style:none}
+.stack li{font:400 13px var(--mono);border:1px solid var(--line);border-radius:4px;padding:5px 9px;background:var(--panel);color:var(--ink2)}
+</style>
+<section class="hood" aria-labelledby="hd">
+  <h2 id="hd">What is under the hood</h2>
+  <ul class="cards">
+    <li><h3>Ask in plain English</h3><p>An analyst types a question. An NVIDIA NIM language model turns it into SQL, and a safety check lets only read-only queries through.</p></li>
+    <li><h3>Find the networks</h3><p>Detectors search the transfers for loops, structuring and pass-through accounts, using GPU graph tools with a CPU fallback.</p></li>
+    <li><h3>Explain every flag</h3><p>Each flagged account gets a score built from written reasons, plus an audit report that includes the exact SQL used.</p></li>
+    <li><h3>Prove it works</h3><p>34 automated tests, a labelled synthetic dataset for scoring precision and recall, and a benchmark anyone can re-run.</p></li>
+  </ul>
+  <ul class="stack"><li>Python</li><li>SQL</li><li>PostgreSQL + pgvector</li><li>NVIDIA RAPIDS (cuDF, cuGraph)</li><li>NVIDIA NIM</li><li>Docker</li></ul>
+</section>
+
+<style>
+.speed{max-width:1180px;margin:0 auto;padding:28px 20px 12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:28px}
+@media (max-width:860px){.speed{grid-template-columns:minmax(0,1fr)}}
+.speed h2{font-size:30px;font-weight:700;letter-spacing:-.01em;margin-bottom:10px}
+.speed p{margin:0 0 10px;color:var(--ink2);max-width:60ch}
+.bars{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px;display:flex;flex-direction:column;gap:16px}
+.grp .lab{font:500 12px var(--mono);color:var(--ink2);margin-bottom:6px;display:flex;justify-content:space-between}
+.row{display:grid;grid-template-columns:44px 1fr 56px;gap:8px;align-items:center;font:400 12px var(--mono);margin-bottom:4px}
+.track{height:12px;background:var(--paper);border-radius:3px;overflow:hidden}
+.fill{height:100%;border-radius:3px}
+.fill.cpu{background:var(--grey)}
+.fill.gpu{background:var(--accent)}
+.val{text-align:right}
+.stages{width:100%;border-collapse:collapse;font:400 13px var(--mono);margin-top:4px}
+.stages th,.stages td{padding:6px 6px;border-top:1px solid var(--line);text-align:right;white-space:nowrap}
+.stages th:first-child,.stages td:first-child{text-align:left;font-family:var(--body)}
+.stages thead th{border-top:0;color:var(--ink2);font-weight:500}
+.wrapx{overflow-x:auto}
+</style>
+<section class="speed" aria-labelledby="sp">
+  <div>
+    <h2 id="sp">Why a GPU</h2>
+    <p>A big bank handles millions of transfers a day. Finding a loop means comparing every transfer with the ones that follow it, which is a lot of repeated, identical work. A GPU does thousands of those comparisons at once.</p>
+    <p>These timings come from the repo's own benchmark: the same synthetic transfers, the same code, run on one Google Colab machine with the pandas and NetworkX fallback and then with RAPIDS cuDF and cuGraph.</p>
+    <p>The GPU wins more as the data grows. It does not win everywhere: the structuring check is a single group-by that is already fast on a CPU.</p>
+  </div>
+  <div class="bars">
+    <div class="grp"><div class="lab"><span>100,000 transfers</span><span>1.6x</span></div>
+      <div class="row"><span>CPU</span><div class="track"><div class="fill cpu" style="width:3.9%"></div></div><span class="val">0.50 s</span></div>
+      <div class="row"><span>GPU</span><div class="track"><div class="fill gpu" style="width:2.4%"></div></div><span class="val">0.31 s</span></div></div>
+    <div class="grp"><div class="lab"><span>500,000 transfers</span><span>4.5x</span></div>
+      <div class="row"><span>CPU</span><div class="track"><div class="fill cpu" style="width:19.2%"></div></div><span class="val">2.44 s</span></div>
+      <div class="row"><span>GPU</span><div class="track"><div class="fill gpu" style="width:4.2%"></div></div><span class="val">0.54 s</span></div></div>
+    <div class="grp"><div class="lab"><span>2,000,000 transfers</span><span>10.4x</span></div>
+      <div class="row"><span>CPU</span><div class="track"><div class="fill cpu" style="width:100%"></div></div><span class="val">12.72 s</span></div>
+      <div class="row"><span>GPU</span><div class="track"><div class="fill gpu" style="width:9.6%"></div></div><span class="val">1.22 s</span></div></div>
+    <div class="wrapx"><table class="stages">
+      <thead><tr><th>Stage at 2M</th><th>CPU</th><th>GPU</th><th>Speedup</th></tr></thead>
+      <tbody>
+        <tr><td>Finding loops</td><td>5,150 ms</td><td>213 ms</td><td>24.2x</td></tr>
+        <tr><td>Ranking accounts (PageRank)</td><td>5,189 ms</td><td>39 ms</td><td>132.2x</td></tr>
+        <tr><td>Spotting mules</td><td>138 ms</td><td>43 ms</td><td>3.2x</td></tr>
+        <tr><td>Spotting structuring</td><td>21 ms</td><td>25 ms</td><td>0.8x</td></tr>
+      </tbody></table></div>
+  </div>
+</section>
+
+<style>
+.foot{max-width:1180px;margin:0 auto;padding:12px 20px 48px;color:var(--ink2);font-size:14px}
+.foot p{margin:0 0 6px;max-width:80ch}
+</style>
+<footer class="foot">
+  <p>The data here is synthetic: accounts, amounts and times are invented to show each pattern. On the repo's labelled synthetic set the detector flags all 122 planted fraud accounts with no false positives. That checks the code works, not how it would perform on real transactions.</p>
+  <p>Code and benchmarks: <a href="https://github.com/BluJay2005/AegisGPU">github.com/BluJay2005/AegisGPU</a></p>
+</footer>
+
+<script>
+(function(){
+  var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+  var W=1000,H=640;
+  var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;var t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+  var rand=rng(20261219);
+  var nodes=[],edges=[];
+  function addNode(o){o.id=o.id||(1000+Math.floor(rand()*19000));o.score=o.score||0;o.reasons=o.reasons||[];o.r=o.r||6;nodes.push(o);return o}
+  function addEdge(a,b,o){o=o||{};o.a=a;o.b=b;edges.push(o);return o}
+
+  /* circular flow */
+  var ringPts=[[150,150],[330,105],[385,265],[190,305]],ringAmt=[62000,60300,58600,56900],ringTime=['09:02','09:11','09:23','09:36'];
+  var ring=ringPts.map(function(p,i){return addNode({x:p[0],y:p[1],role:'ring',group:'ring',r:9,id:[4130,3665,4280,6558][i],score:75,
+    reasons:['+55 member of circular flow RING-001','+10 ring spans multiple countries','+10 account age under 24 h']})});
+  var ringEdges=ring.map(function(n,i){return addEdge(n,ring[(i+1)%4],{group:'ring',amount:ringAmt[i],time:ringTime[i],period:5,start:i*1.0,dur:.9})});
+
+  /* structuring */
+  var hub=addNode({x:770,y:300,role:'hub',group:'struct',r:13,id:7513,score:60,reasons:['+60 structuring hub STRUCT-001 (8 counterparties)']});
+  var coll=addNode({x:915,y:150,role:'collector',group:'struct',r:10,id:5991,score:50,reasons:['+50 received forwarded structured funds from hub 7513']});
+  var feedAmt=[9120,9480,9310,9760,9050,9640,9220,9890],feedAge=[3.1,5.4,2.2,8.8,26,4.7,12.5,29],feeders=[];
+  for(var j=0;j<8;j++){var th=(118+j*17)*Math.PI/180;
+    var old=feedAge[j]>24,f=addNode({x:hub.x+175*Math.cos(th),y:hub.y+175*Math.sin(th)*1.05,role:'feeder',group:'struct',r:7,score:old?50:60,
+      reasons:['+50 structuring feeder in STRUCT-001'].concat(old?[]:['+10 account age '+feedAge[j]+' h'])});
+    feeders.push(f);addEdge(f,hub,{group:'struct',amount:feedAmt[j],period:4.4,start:j*.28,dur:.9})}
+  addEdge(hub,coll,{group:'struct',amount:71697,period:4.4,start:2.9,dur:.9});
+
+  /* mule */
+  var vic=addNode({x:230,y:520,role:'victim',r:7,id:11874}),mule=addNode({x:510,y:468,role:'mule',group:'mule',r:10,id:1440,score:60,
+    reasons:['+50 new-account pass-through (95% forwarded in 14 min)','+10 account age 2.1 h']}),ben=addNode({x:790,y:540,role:'benef',r:7,id:16203});
+  addEdge(vic,mule,{group:'mule',amount:31400,period:5.2,start:.3,dur:1});
+  addEdge(mule,ben,{group:'mule',amount:29830,period:5.2,start:2.8,dur:1});
+
+  /* background traffic */
+  var anchors=nodes.slice(),bg=[],tries=0;
+  while(bg.length<62&&tries++<4000){var x=40+rand()*920,y=40+rand()*560,ok=true;
+    for(var k=0;k<anchors.length&&ok;k++){if(Math.hypot(anchors[k].x-x,anchors[k].y-y)<(anchors[k].role==='hub'?70:52))ok=false}
+    for(var m=0;m<bg.length&&ok;m++){if(Math.hypot(bg[m].x-x,bg[m].y-y)<44)ok=false}
+    if(ok)bg.push(addNode({x:x,y:y,role:'bg',r:4.5+rand()*1.5}))}
+  bg.forEach(function(n,i){
+    var near=bg.slice().sort(function(p,q){return Math.hypot(p.x-n.x,p.y-n.y)-Math.hypot(q.x-n.x,q.y-n.y)});
+    var c=1+Math.floor(rand()*2);
+    for(var q=1;q<=c;q++){var o=near[q];if(o&&!edges.some(function(e){return(e.a===o&&e.b===n)||(e.a===n&&e.b===o)})){
+      var fwd=rand()<.5;addEdge(fwd?n:o,fwd?o:n,{group:null,period:3+rand()*4,start:rand()*6,dur:1.3})}}});
+  [[ring[1],bg[3]],[ring[3],bg[9]],[bg[14],hub],[bg[20],coll],[bg[30],mule],[bg[41],vic]].forEach(function(p){
+    if(p[0]&&p[1]){var fwd=rand()<.5;addEdge(fwd?p[0]:p[1],fwd?p[1]:p[0],{group:null,period:4+rand()*3,start:rand()*5,dur:1.3})}});
+
+  /* steps */
+  var reveal={ring:1,struct:2,mule:3};
+  var feedSum=feedAmt.reduce(function(a,b){return a+b},0);
+  var STEPS=[
+    {k:'Step 1 of 5 · Raw transfers',t:'Every transfer looks ordinary',
+     b:'Banks move millions of transfers a day and almost all are innocent. Each circle here is a bank account and each arrow is a money transfer. Look at any one arrow and nothing seems wrong. That is exactly what launderers rely on.',
+     nl:'Normal looks like',nt:'A paycheck, rent, a grocery bill. One arrow, and the money stays where it lands.',
+     sl:'The catch',st:'The crime is not in any single transfer. It is in the pattern the arrows make together, which you cannot see one row at a time.',
+     r:'The engine loads every transfer in the time window as a network, then checks it for three known patterns.',
+     f:[function(){return'Accounts in view  '+nodes.length},function(){return'Transfers          '+edges.length},'Flagged accounts    0']},
+    {k:'Step 2 of 5 · Circular flow',t:'Money going in circles',g:'ring',c:'Nobody sold anything. The money ends up right back where it started.',
+     b:'Money laundering means making dirty money look clean by hiding where it came from. One way is to pass it around a circle of accounts. Here four accounts pass about $60,000 around a loop, each one skimming a little off.',
+     nl:'Normal looks like',nt:'A pays B for something. B keeps the money.',
+     sl:'This looks like',st:'A pays B, B pays C, C pays D, D pays A. Nobody sold anything. The only purpose is to make the trail hard to follow. Investigators call this layering.',
+     r:'The engine looks for loops where each hop happens later than the last, forwards at least 75% of the money, and closes within 6 hours.',
+     f:['4 accounts, 4 transfers','$62,000 to $56,900, about 3% shaved per hop','Loop closes in 34 minutes','Two accounts are under 24 hours old']},
+    {k:'Step 3 of 5 · Structuring',t:'Many small deposits',g:'struct',c:'Every payment is just under $10,000, the amount that triggers a bank report.',
+     b:'In the US, banks must report cash transactions over $10,000 to the government. Splitting money into smaller pieces to stay under that line is itself illegal, even if the money is clean. Here eight accounts each send just under $10,000 to one account, which forwards nearly all of it to a collector.',
+     nl:'Normal looks like',nt:'A busy shop gets payments of many different sizes from many customers all day.',
+     sl:'This looks like',st:'Eight accounts, each sending between $9,000 and $9,900, within an hour, all to the same account.',
+     r:'The engine counts how many different senders pay one account amounts between $9,000 and $9,999 in a short window.',
+     f:['8 senders, every amount under $10,000','$'+feedSum.toLocaleString('en-US')+' received in 52 minutes','$71,697 forwarded to the collector (95%)']},
+    {k:'Step 4 of 5 · New-account mule',t:'Money that does not stay',g:'mule',c:'95% of the money is gone 14 minutes later. Honest accounts rarely do that.',
+     b:'In many scams, victims are tricked into sending money to a brand-new account. The person controlling it, called a mule, moves the money out within minutes so it cannot be recovered. Here a new account receives $31,400 and forwards almost all of it 14 minutes later.',
+     nl:'Normal looks like',nt:'A new account gets money and most of it stays, or is spent slowly.',
+     sl:'This looks like',st:'$31,400 arrives and 95% leaves 14 minutes later. The account is only 2 hours old.',
+     r:'The engine flags accounts under 24 hours old that forward at least 85% of a large deposit within 2 hours.',
+     f:['Account age 2.1 hours','Received $31,400','Forwarded $29,830 (95%) after 14 minutes']},
+    {k:'Step 5 of 5 · Risk scores',t:'Every flag has a reason',
+     b:'Each account earns points for every pattern it takes part in, and every point comes with a written reason. Accounts at 50 or more are flagged for a human investigator. Pick any account to read its reasons.',
+     r:'Scores are plain sums an investigator can check by hand. No black-box model makes the call, which matters when a bank has to explain a decision.',f:[]}
+  ];
+
+  var step=0,playing=!reduce,tStart=performance.now(),stepStart=0,selected=null,now=0,colors={};
+  function readColors(){var s=getComputedStyle(document.documentElement),g=function(n){return s.getPropertyValue(n).trim()};
+    colors={red:g('--red'),orange:g('--orange'),hub:g('--hub'),purple:g('--purple'),blue:g('--blue'),grey:g('--grey'),ink:g('--ink'),ink2:g('--ink2'),panel:g('--panel'),accent:g('--accent'),paper:g('--paper'),bg:g('--bg')}}
+  readColors();
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',function(){readColors();draw()});
+  new MutationObserver(function(){readColors();draw()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+
+  function revealed(g){return g&&step>=reveal[g]}
+  function nodeColor(n){
+    if(!n.group||!revealed(n.group))return colors.grey;
+    return {ring:colors.red,feeder:colors.orange,hub:colors.hub,collector:colors.purple,mule:colors.blue}[n.role]||colors.grey}
+  function edgeColor(e){return(e.group&&revealed(e.group))?({ring:colors.red,struct:colors.orange,mule:colors.blue}[e.group]):colors.grey}
+  function cur(g){return STEPS[step].g===g}
+
+  var scale=1;
+  function fit(){var w=cv.clientWidth||1000,d=Math.min(window.devicePixelRatio||1,2);scale=w/W;cv.width=Math.round(W*scale*d);cv.height=Math.round(H*scale*d);ctx.setTransform(scale*d,0,0,scale*d,0,0)}
+  function fs(px){return Math.max(px,11)/scale}
+
+  function arrow(x1,y1,x2,y2,ra,rb,col,width,alpha){
+    var dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy);if(L<1)return;var ux=dx/L,uy=dy/L;
+    var sx=x1+ux*ra,sy=y1+uy*ra,ex=x2-ux*(rb+2),ey=y2-uy*(rb+2);
+    ctx.globalAlpha=alpha;ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=width;
+    ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(ex,ey);ctx.stroke();
+    var h=7+width;ctx.beginPath();ctx.moveTo(ex,ey);ctx.lineTo(ex-ux*h-uy*h*.45,ey-uy*h+ux*h*.45);ctx.lineTo(ex-ux*h+uy*h*.45,ey-uy*h-ux*h*.45);ctx.closePath();ctx.fill();ctx.globalAlpha=1}
+
+  function pill(txt,x,y,col){ctx.font='500 '+fs(12)+'px "IBM Plex Mono",monospace';var w=ctx.measureText(txt).width+12/scale,h=20/scale;
+    ctx.fillStyle=colors.panel;ctx.globalAlpha=.92;ctx.beginPath();ctx.roundRect?ctx.roundRect(x-w/2,y-h/2,w,h,3/scale):ctx.rect(x-w/2,y-h/2,w,h);ctx.fill();ctx.globalAlpha=1;
+    ctx.strokeStyle=col;ctx.lineWidth=1/scale;ctx.stroke();ctx.fillStyle=colors.ink;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(txt,x,y+.5)}
+
+  function callout(txt,x,y,tx,ty){
+    ctx.font='500 '+fs(14)+'px "IBM Plex Sans",sans-serif';
+    var words=txt.split(' '),lines=[],line='',maxw=215/scale;
+    words.forEach(function(w){var t=line?line+' '+w:w;if(ctx.measureText(t).width>maxw&&line){lines.push(line);line=w}else line=t});lines.push(line);
+    var lh=19/scale,pad=10/scale,tw=0;lines.forEach(function(l){tw=Math.max(tw,ctx.measureText(l).width)});
+    var bw=tw+pad*2,bh=lines.length*lh+pad*2-5/scale,bx=x-bw/2,by=y-bh/2;
+    ctx.strokeStyle=colors.ink;ctx.lineWidth=1.5/scale;ctx.setLineDash([4/scale,3/scale]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(tx,ty);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle=colors.ink;ctx.beginPath();ctx.arc(tx,ty,3.5/scale,0,6.283);ctx.fill();
+    ctx.beginPath();if(ctx.roundRect)ctx.roundRect(bx,by,bw,bh,5/scale);else ctx.rect(bx,by,bw,bh);ctx.fill();
+    ctx.fillStyle=colors.bg;ctx.textAlign='left';ctx.textBaseline='middle';
+    lines.forEach(function(l,i){ctx.fillText(l,bx+pad,by+pad-2/scale+lh*i+lh/2-1/scale)})}
+
+  function nodeR(n){return step===4&&n.score?n.r+n.score/100*7:n.r}
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+    var last=step===4;
+    edges.forEach(function(e){var live=revealed(e.group),emph=cur(e.group)||(last&&live);
+      var col=edgeColor(e),a=e.group?(live?(emph?.95:.55):.5):.4,w=e.group&&live?(emph?2.2:1.6):1.1;
+      arrow(e.a.x,e.a.y,e.b.x,e.b.y,nodeR(e.a),nodeR(e.b),col,w,a)});
+    /* packets */
+    if(!reduce){edges.forEach(function(e){var live=e.group?revealed(e.group):true;if(!live&&e.group)return;
+      var p=((now-e.start)%e.period+e.period)%e.period/e.dur;if(p<0||p>1)return;
+      var x=e.a.x+(e.b.x-e.a.x)*p,y=e.a.y+(e.b.y-e.a.y)*p;
+      ctx.fillStyle=e.group?edgeColor(e):colors.ink2;ctx.globalAlpha=e.group?1:.55;ctx.beginPath();ctx.arc(x,y,e.group?4.2:2.6,0,6.283);ctx.fill();ctx.globalAlpha=1})}
+    /* nodes */
+    nodes.forEach(function(n){var col=nodeColor(n),r=nodeR(n),live=n.group&&revealed(n.group),emph=cur(n.group)||(last&&live);
+      var alpha=n.group?(live?(emph?1:.7):.9):(n.role==='victim'||n.role==='benef'?.95:.85);
+      if(cur(n.group)&&!reduce){ctx.strokeStyle=col;ctx.globalAlpha=.35;ctx.lineWidth=2;ctx.beginPath();ctx.arc(n.x,n.y,r+5+2.5*Math.sin(now*3),0,6.283);ctx.stroke()}
+      ctx.globalAlpha=alpha;ctx.fillStyle=col;ctx.beginPath();ctx.arc(n.x,n.y,r,0,6.283);ctx.fill();
+      ctx.globalAlpha=1;ctx.strokeStyle=colors.paper;ctx.lineWidth=1.5;ctx.stroke();
+      if(selected===n){ctx.strokeStyle=colors.ink;ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(n.x,n.y,r+5,0,6.283);ctx.stroke()}});
+    /* labels for the current pattern */
+    var g=STEPS[step].g;
+    var co=STEPS[step].c;
+    if(co&&scale>=.62){var cb=g==='ring'?[255,392,255,250]:g==='struct'?[690,85,720,262]:[500,392,505,448];callout(co,cb[0],cb[1],cb[2],cb[3])}
+    if(scale>=.5){
+    if(g==='ring'){edges.filter(function(e){return e.group==='ring'}).forEach(function(e){
+      var mx=(e.a.x+e.b.x)/2,my=(e.a.y+e.b.y)/2,nx=-(e.b.y-e.a.y),ny=e.b.x-e.a.x,L=Math.hypot(nx,ny);
+      var cx=ring.reduce(function(s,n){return s+n.x},0)/4,cy=ring.reduce(function(s,n){return s+n.y},0)/4,sg=((mx-cx)*nx+(my-cy)*ny)>0?1:-1;
+      pill('$'+e.amount.toLocaleString('en-US')+' · '+e.time,mx+sg*nx/L*28,my+sg*ny/L*28,colors.red)})}
+    if(g==='struct'){pill('8 senders · $'+feedSum.toLocaleString('en-US')+' · all under $10k',hub.x-30,hub.y+52,colors.orange);
+      pill('$71,697',(hub.x+coll.x)/2+34,(hub.y+coll.y)/2,colors.purple)}
+    if(g==='mule'){pill('$31,400 in',(vic.x+mule.x)/2,(vic.y+mule.y)/2+22,colors.blue);pill('$29,830 out after 14 min',(mule.x+ben.x)/2,(mule.y+ben.y)/2+26,colors.blue)}
+    }
+  }
+
+  var el=function(id){return document.getElementById(id)};
+  function fmtFacts(){var f=STEPS[step].f,ul=el('facts');ul.innerHTML='';ul.hidden=!f.length;
+    f.forEach(function(x){var li=document.createElement('li');li.textContent=typeof x==='function'?x():x;ul.appendChild(li)})}
+  function fmtRank(){var ol=el('rank');ol.hidden=step!==4;ol.innerHTML='';if(step!==4)return;
+    var top=nodes.filter(function(n){return n.score}).sort(function(a,b){return b.score-a.score||a.id-b.id});
+    top.slice(0,8).forEach(function(n){var li=document.createElement('li'),b=document.createElement('button');b.type='button';b.setAttribute('aria-pressed',selected===n?'true':'false');
+      var role={ring:'Circular flow',feeder:'Structuring feeder',hub:'Structuring hub',collector:'Collector',mule:'New-account mule'}[n.role];
+      b.innerHTML='<span>'+n.id+'</span><span>'+role+'</span><span class="s">'+n.score+'</span>';b.addEventListener('click',function(){select(n)});li.appendChild(b);ol.appendChild(li)});
+    var more=top.length-8;if(more>0){var li=document.createElement('li');li.style.cssText='font:400 12px var(--mono);color:var(--ink2);padding:4px 2px';li.textContent='+ '+more+' more flagged accounts, '+top.length+' in total';ol.appendChild(li)}}
+  function fmtPick(){var p=el('pick');
+    if(!selected){p.textContent='Click an account on the graph to see its score and reasons.';return}
+    var n=selected,ro={ring:'circular flow',feeder:'structuring feeder',hub:'structuring hub',collector:'collector',mule:'new-account mule',victim:'sender (unflagged)',benef:'receiver (unflagged)',bg:'ordinary account'}[n.role];
+    p.innerHTML='Account <b>'+n.id+'</b> · '+ro+(n.score?' · score <b>'+n.score+'</b>':' · score <b>0</b>');
+    if(n.reasons.length){var ul=document.createElement('ul');n.reasons.forEach(function(r){var li=document.createElement('li');li.textContent=r;ul.appendChild(li)});p.appendChild(ul)}
+    else{var s=document.createElement('div');s.textContent='No pattern involves this account, so it earns no points.';p.appendChild(s)}}
+  function render(){var s=STEPS[step];el('kick').textContent=s.k;el('ttl').textContent=s.t;el('body').textContent=s.b;el('rule').textContent=s.r;
+    el('cap').hidden=!s.c;el('cap').textContent=s.c||'';var hasC=!!s.nt;el('contrast').hidden=!hasC;
+    if(hasC){el('nl').textContent=s.nl;el('nt').textContent=s.nt;el('sl').textContent=s.sl;el('st').textContent=s.st}
+    fmtFacts();fmtRank();fmtPick();el('play').textContent=playing?'Pause':'Play';
+    el('back').disabled=step===0;el('next').disabled=step===STEPS.length-1;
+    Array.prototype.forEach.call(el('chips').children,function(c,i){if(i===step)c.setAttribute('aria-current','step');else c.removeAttribute('aria-current')});
+    el('back').style.opacity=step===0?.5:1;el('next').style.opacity=step===STEPS.length-1?.5:1;draw()}
+  function go(i){step=Math.max(0,Math.min(STEPS.length-1,i));stepStart=now;if(step===4&&playing)playing=false;render()}
+  function select(n){selected=n;fmtPick();fmtRank();draw()}
+
+  STEPS.forEach(function(s,i){var b=document.createElement('button');b.type='button';b.className='chip';b.textContent=i+1;b.setAttribute('aria-label','Step '+(i+1)+': '+s.t);b.addEventListener('click',function(){playing=false;go(i)});el('chips').appendChild(b)});
+  el('next').addEventListener('click',function(){playing=false;go(step+1)});
+  el('back').addEventListener('click',function(){playing=false;go(step-1)});
+  el('play').addEventListener('click',function(){if(playing){playing=false}else{if(step===STEPS.length-1){go(0)}playing=true;stepStart=now}render()});
+  document.addEventListener('keydown',function(e){if(e.target.closest&&e.target.closest('input,textarea'))return;
+    if(e.key==='ArrowRight'){playing=false;go(step+1)}else if(e.key==='ArrowLeft'){playing=false;go(step-1)}});
+
+  function pos(ev){var r=cv.getBoundingClientRect();return{x:(ev.clientX-r.left)/scale,y:(ev.clientY-r.top)/scale}}
+  function hit(p){var best=null,bd=1e9;nodes.forEach(function(n){var d=Math.hypot(n.x-p.x,n.y-p.y);if(d<nodeR(n)+9&&d<bd){best=n;bd=d}});return best}
+  cv.addEventListener('pointerdown',function(ev){var n=hit(pos(ev));select(n)});
+  cv.addEventListener('pointermove',function(ev){cv.style.cursor=hit(pos(ev))?'pointer':'default'});
+
+  var AUTO=8;
+  function tick(ts){now=(ts-tStart)/1000;
+    if(playing&&now-stepStart>AUTO){if(step<STEPS.length-1)go(step+1);else playing=false}
+    if(!reduce)draw();requestAnimationFrame(tick)}
+  window.addEventListener('resize',function(){fit();draw()});
+  /* ===== STORY PLAYER ===== */
+  (function(){
+    var mv=el('mv'),g=mv.getContext('2d'),SW=1280,SH=720,VX=20,VY=128,VW=900,VH=470,CX=VX+VW/2,CY=VY+VH/2,HX=940,HW=320;
+    var T=66,mt=0,mplay=!reduce,lastTs=null,mscale=1;
+    var C={bg:'#0A121A',grid:'rgba(255,255,255,.04)',panel:'#111C27',line:'#243241',ink:'#EAF0F6',ink2:'#9DACBB',red:'#FF6B6B',orange:'#FFB347',hub:'#F0705F',purple:'#B79CE8',blue:'#5AB0F0',grey:'#66778A',accent:'#7DB1FF'};
+    var BODY='"IBM Plex Sans",system-ui,sans-serif',MONO='"IBM Plex Mono",ui-monospace,Menlo,monospace',DISP='"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif';
+    var SC=[{n:'Intro',a:0,b:11},{n:'Circular flow',a:11,b:26},{n:'Structuring',a:26,b:42},{n:'Mule',a:42,b:54},{n:'Result',a:54,b:66}];
+    var CAM=[{x:500,y:320,z:.72},{x:268,y:206,z:1.7},{x:765,y:305,z:1.25},{x:510,y:500,z:1.35},{x:500,y:320,z:.72}];
+    var HEAD=[['AEGISGPU · MONEY LAUNDERING DETECTOR','Spot the money laundering'],['PATTERN 1 OF 3','Money going in circles'],['PATTERN 2 OF 3','Payments just under $10,000'],['PATTERN 3 OF 3','Money that does not stay'],['THE RESULT','Caught, with a reason for every flag']];
+    function cl(v){return v<0?0:v>1?1:v}
+    function ez(v){v=cl(v);return v*v*(3-2*v)}
+    function ob(v){v=cl(v);var c=1.70158;return 1+(c+1)*Math.pow(v-1,3)+c*Math.pow(v-1,2)}
+    function lp(a,b,t){return a+(b-a)*t}
+    function money(n){return '$'+Math.round(n).toLocaleString('en-US')}
+
+    /* timeline */
+    var RING0=13.2,RSTEP=1.7,RDUR=1.2,RCLOSE=RING0+3*RSTEP+RDUR,TB=[21,38.5,51];
+    ringEdges.forEach(function(e,i){e.t0=RING0+i*RSTEP;e.dd=RDUR;e.col=C.red;e.lab=money(e.amount)});
+    ring.forEach(function(n,i){n.tc=i===0?RING0:RING0+(i-1)*RSTEP+RDUR;n.tb=TB[0]});
+    var sE=edges.filter(function(e){return e.group==='struct'}),hc=sE[sE.length-1];
+    sE.slice(0,8).forEach(function(e,j){e.t0=28.2+j*.75;e.dd=.9;e.col=C.orange;e.lab=money(e.amount);e.a.tc=e.t0;e.a.tb=TB[1]});
+    hc.t0=35.6;hc.dd=1.6;hc.col=C.purple;hc.lab=money(hc.amount);
+    hub.tc=28.2+.9;hub.tb=TB[1];coll.tc=hc.t0+hc.dd;coll.tb=TB[1];
+    var mE=edges.filter(function(e){return e.group==='mule'});
+    mE[0].t0=44.2;mE[0].dd=1.4;mE[0].col=C.blue;mE[0].lab=money(mE[0].amount);
+    mE[1].t0=49;mE[1].dd=1.4;mE[1].col=C.blue;mE[1].lab=money(mE[1].amount);
+    mule.tc=45.6;mule.tb=TB[2];vic.tc=1e9;ben.tc=1e9;
+    var roleCol={ring:C.red,feeder:C.orange,hub:C.hub,collector:C.purple,mule:C.blue};
+    var flagged=nodes.filter(function(n){return n.score});
+    function flagCount(){return flagged.filter(function(n){return mt>=n.tb}).length}
+
+    /* camera */
+    var cam={x:500,y:320,z:.72},sIdx=0;
+    function setCam(){
+      sIdx=0;for(var i=0;i<SC.length;i++)if(mt>=SC[i].a)sIdx=i;
+      var from=CAM[Math.max(0,sIdx-1)],to=CAM[sIdx],e=ez((mt-SC[sIdx].a)/2);
+      cam.x=lp(from.x,to.x,e);cam.y=lp(from.y,to.y,e);cam.z=lp(from.z,to.z,e)}
+    function P(x,y){return[CX+(x-cam.x)*cam.z,CY+(y-cam.y)*cam.z]}
+    var focus=[null,'ring','struct','mule',null];
+    function bgA(){var s=sIdx,e=ez((mt-SC[s].a)/1.2);
+      if(s===0)return 1;if(s===1)return 1-.7*e;if(s===4)return .3;return .3}
+    function alphaFor(grp,foundT){ /* grp may be null */
+      var s=sIdx;if(s===0)return 1;
+      if(grp&&grp===focus[s])return 1;
+      if(grp&&mt>=foundT)return s===4?1:.6;
+      return bgA()}
+    function nr(n){var r=n.r;if(n.score&&sIdx===4)r+=n.score/100*7*ez((mt-54)/1.5);return r}
+    function rr(x,y,w,h,r){g.beginPath();if(g.roundRect)g.roundRect(x,y,w,h,r);else g.rect(x,y,w,h)}
+    function tx(s,x,y,sz,col,o){o=o||{};g.font=(o.w||400)+' '+sz+'px '+(o.f||BODY);g.fillStyle=col;g.textAlign=o.a||'left';g.textBaseline=o.b||'alphabetic';g.globalAlpha=o.al==null?1:o.al;g.fillText(s,x,y);g.globalAlpha=1}
+    function pillS(s,x,y,col,sz,al){sz=sz||17;g.font='500 '+sz+'px '+MONO;var w=g.measureText(s).width+20,h=sz+13;g.globalAlpha=al==null?1:al;
+      g.fillStyle='#0A121A';rr(x-w/2,y-h/2,w,h,6);g.fill();g.strokeStyle=col;g.lineWidth=2;g.stroke();
+      g.fillStyle=C.ink;g.textAlign='center';g.textBaseline='middle';g.fillText(s,x,y+1);g.globalAlpha=1}
+    function arrowHead(x,y,ux,uy,h,col,al){g.globalAlpha=al;g.fillStyle=col;g.beginPath();g.moveTo(x,y);g.lineTo(x-ux*h-uy*h*.5,y-uy*h+ux*h*.5);g.lineTo(x-ux*h+uy*h*.5,y-uy*h-ux*h*.5);g.closePath();g.fill();g.globalAlpha=1}
+
+    function drawWorld(){
+      g.save();rr(VX,VY,VW,VH,10);g.clip();
+      g.fillStyle='#0D1822';g.fillRect(VX,VY,VW,VH);
+      /* grid */
+      g.strokeStyle=C.grid;g.lineWidth=1;g.beginPath();
+      var step=40*cam.z,ox=((CX-cam.x*cam.z)%step+step)%step,oy=((CY-cam.y*cam.z)%step+step)%step;
+      for(var x=VX+ox-step;x<VX+VW;x+=step){g.moveTo(x,VY);g.lineTo(x,VY+VH)}
+      for(var y=VY+oy-step;y<VY+VH;y+=step){g.moveTo(VX,y);g.lineTo(VX+VW,y)}
+      g.stroke();
+      var z=cam.z;
+      /* edges */
+      edges.forEach(function(e){
+        var A=P(e.a.x,e.a.y),B=P(e.b.x,e.b.y),dx=B[0]-A[0],dy=B[1]-A[1],L=Math.hypot(dx,dy);if(L<2)return;
+        var ux=dx/L,uy=dy/L,ra=Math.max(nr(e.a)*z,4.5),rb=Math.max(nr(e.b)*z,4.5);
+        var sx=A[0]+ux*ra,sy=A[1]+uy*ra,ex=B[0]-ux*(rb+2),ey=B[1]-uy*(rb+2);
+        var grp=e.group,found=grp?e.t0+e.dd:1e9,al=alphaFor(grp,found);
+        g.lineWidth=1.3;g.strokeStyle='#8497AA';g.globalAlpha=al*(grp?.35:.42);g.beginPath();g.moveTo(sx,sy);g.lineTo(ex,ey);g.stroke();g.globalAlpha=1;
+        if(!grp){arrowHead(ex,ey,ux,uy,6,'#8497AA',al*.5);return}
+        var p=cl((mt-e.t0)/e.dd);
+        if(p>0){g.lineWidth=3.4;g.strokeStyle=e.col;g.globalAlpha=al;g.beginPath();g.moveTo(sx,sy);g.lineTo(lp(sx,ex,p),lp(sy,ey,p));g.stroke();g.globalAlpha=1}
+        if(p>=1)arrowHead(ex,ey,ux,uy,12,e.col,al)});
+      /* ambient packets */
+      if(!reduce||true)edges.forEach(function(e){if(e.group)return;
+        var p=((mt-e.start)%e.period+e.period)%e.period/e.dur;if(p<0||p>1)return;
+        var A=P(e.a.x,e.a.y),B=P(e.b.x,e.b.y);g.globalAlpha=alphaFor(null,0)*.7;g.fillStyle='#B4C2D0';g.beginPath();g.arc(lp(A[0],B[0],p),lp(A[1],B[1],p),Math.max(2.4,2.2*z),0,6.283);g.fill();g.globalAlpha=1});
+      /* sweep */
+      if(mt>7.5&&mt<11.2){var sp=ez((mt-7.5)/3.4),wx=lp(-40,1040,sp),S=P(wx,0)[0];
+        var gr=g.createLinearGradient(S-90,0,S,0);gr.addColorStop(0,'rgba(125,177,255,0)');gr.addColorStop(1,'rgba(125,177,255,.28)');g.fillStyle=gr;g.fillRect(S-90,VY,90,VH);
+        g.fillStyle=C.accent;g.fillRect(S-1.5,VY,3,VH);
+        nodes.forEach(function(n){var d=Math.abs(n.x-wx);if(d<45){var q=P(n.x,n.y);g.globalAlpha=1-d/45;g.strokeStyle=C.accent;g.lineWidth=2;g.beginPath();g.arc(q[0],q[1],nr(n)*z+7,0,6.283);g.stroke();g.globalAlpha=1}})}
+      /* nodes */
+      nodes.forEach(function(n){
+        var q=P(n.x,n.y),r=Math.max(nr(n)*z,4.5),grp=n.group,al=alphaFor(grp,n.tc||1e9),k=grp?ez((mt-n.tc)/.45):0;
+        var base=(n.role==='victim'||n.role==='benef')?'#9DB0C2':C.grey;
+        if(grp&&focus[sIdx]===grp&&k>0&&mt<n.tc+1.6){g.strokeStyle=roleCol[n.role];g.globalAlpha=(1-(mt-n.tc)/1.6)*.7;g.lineWidth=3;g.beginPath();g.arc(q[0],q[1],r+4+(mt-n.tc)*26,0,6.283);g.stroke();g.globalAlpha=1}
+        g.globalAlpha=al;g.fillStyle=base;g.beginPath();g.arc(q[0],q[1],r,0,6.283);g.fill();
+        if(k>0){g.globalAlpha=al*k;g.fillStyle=roleCol[n.role]||base;g.beginPath();g.arc(q[0],q[1],r,0,6.283);g.fill()}
+        g.globalAlpha=al;g.strokeStyle='#0D1822';g.lineWidth=2;g.beginPath();g.arc(q[0],q[1],r,0,6.283);g.stroke();g.globalAlpha=1});
+      /* group packets with money labels */
+      edges.forEach(function(e){if(!e.group)return;var p=(mt-e.t0)/e.dd;if(p<=0||p>=1)return;
+        var A=P(e.a.x,e.a.y),B=P(e.b.x,e.b.y),px=lp(A[0],B[0],p),py=lp(A[1],B[1],p);
+        g.save();g.shadowColor=e.col;g.shadowBlur=18;g.fillStyle=e.col;g.beginPath();g.arc(px,py,7,0,6.283);g.fill();g.restore();
+        g.fillStyle='#fff';g.beginPath();g.arc(px,py,3,0,6.283);g.fill();
+        pillS(e.lab,px,py-26,e.col,e.amount>50000?19:16)});
+      /* per-scene annotations */
+      annotate();
+      g.restore();
+      g.strokeStyle=C.line;g.lineWidth=1.5;rr(VX,VY,VW,VH,10);g.stroke()}
+
+    function badge(n,txt,col){var k=ob((mt-n.tb)/.5);if(k<=0)return;var q=P(n.x,n.y),r=Math.max(nr(n)*cam.z,4.5),sz=cam.z<1?10:15;
+      var bx=q[0]+r+(cam.z<1?6:8),by=q[1]-r-(cam.z<1?6:8),br=(cam.z<1?10:15)*k;
+      g.fillStyle=col;g.beginPath();g.arc(bx,by,br,0,6.283);g.fill();g.strokeStyle='#0D1822';g.lineWidth=2;g.stroke();
+      if(k>.6)tx(txt,bx,by+1,sz*Math.min(1,k),'#0A121A',{w:700,f:MONO,a:'center',b:'middle'})}
+    function idLabel(n){var q=P(n.x,n.y),r=nr(n)*cam.z;tx(String(n.id),q[0],q[1]+r+16,13,C.ink2,{f:MONO,a:'center',al:ez((mt-n.tc)/.4)})}
+    function tag(s,x,y,col,al){pillS(s,x,y,col,14,al)}
+
+    function annotate(){
+      var s=sIdx;
+      if(s===1||(s===4&&false)){
+        ring.forEach(function(n){if(mt>=n.tc)idLabel(n);if(mt>=n.tb)badge(n,String(n.score),C.red)});
+        if(mt>=RCLOSE){var k=ob((mt-RCLOSE)/.6),q=P(268,205);g.save();g.translate(q[0],q[1]);g.rotate(-.09);g.scale(k,k);
+          g.fillStyle='rgba(10,18,26,.88)';rr(-170,-46,340,92,8);g.fill();g.strokeStyle=C.red;g.lineWidth=4;g.stroke();
+          tx('LOOP CLOSED',0,-6,36,C.red,{w:700,f:DISP,a:'center'});tx('34 minutes, back at the start',0,28,18,C.ink,{a:'center'});g.restore()}}
+      if(s===2){
+        feeders.forEach(function(n,j){var e=sE[j];if(mt>=e.t0+e.dd){var q=P(n.x,n.y),k=ob((mt-e.t0-e.dd)/.4);pillS(money(e.amount),q[0]-86*k+0,q[1],C.orange,14,cl(k))}
+          if(mt>=n.tb)badge(n,String(n.score),C.orange)});
+        if(mt>=hub.tc){var q=P(hub.x,hub.y);tag('HUB',q[0]+4,q[1]+Math.max(nr(hub)*cam.z,5)+22,C.hub,ez((mt-hub.tc)/.4));if(mt>=hub.tb)badge(hub,'60',C.hub)}
+        if(mt>=coll.tc){var q2=P(coll.x,coll.y);tag('COLLECTOR',q2[0],q2[1]+Math.max(nr(coll)*cam.z,5)+24,C.purple,ez((mt-coll.tc)/.4));if(mt>=coll.tb)badge(coll,'50',C.purple)}}
+      if(s===3){
+        var qv=P(vic.x,vic.y),qb=P(ben.x,ben.y),qm=P(mule.x,mule.y);
+        tx('SENDER',qv[0],qv[1]+30,14,C.ink2,{f:MONO,a:'center',al:ez((mt-43)/.6)});
+        tx('RECEIVER',qb[0],qb[1]+30,14,C.ink2,{f:MONO,a:'center',al:ez((mt-43)/.6)});
+        if(mt>=44.4){tag('NEW ACCOUNT · 2 HOURS OLD',qm[0],qm[1]-134,C.blue,ez((mt-44.4)/.5))}
+        if(mt>=45.6){var bal=31400,clock=cl((mt-46.2)/3.2)*14;
+          if(mt>=49)bal=lp(31400,1570,ez((mt-49)/1.4));
+          var gx=qm[0]-90,gy=qm[1]-66,gw=180,gh=16,al=ez((mt-45.6)/.5);
+          g.globalAlpha=al;g.fillStyle='#0A121A';rr(gx-8,gy-26,gw+16,gh+58,8);g.fill();g.strokeStyle=C.line;g.lineWidth=1.5;g.stroke();
+          tx('ACCOUNT BALANCE',gx,gy-8,12,C.ink2,{f:MONO,w:500});tx(money(bal),gx+gw,gy-8,16,C.ink,{f:MONO,w:700,a:'right'});
+          g.fillStyle='#1B2A3A';rr(gx,gy,gw,gh,4);g.fill();g.fillStyle=C.blue;rr(gx,gy,Math.max(4,gw*bal/31400),gh,4);g.fill();
+          tx(Math.round(clock)+' min after deposit',gx,gy+gh+22,15,clock>=13.5?C.red:C.ink,{f:MONO,w:700});g.globalAlpha=1}
+        if(mt>=mule.tb)badge(mule,'60',C.blue)}
+      if(s===4){
+        flagged.forEach(function(n){var k=ez((mt-55)/1.5);if(k<=0)return;var q=P(n.x,n.y),r=nr(n)*cam.z;
+          tx(String(n.score),q[0]+r+5,q[1]+4,14,C.ink,{f:MONO,w:700,al:k})})}}
+
+    /* HUD */
+    function panel(x,y,w,h){g.fillStyle=C.panel;rr(x,y,w,h,10);g.fill();g.strokeStyle=C.line;g.lineWidth=1.5;g.stroke()}
+    var pats=[['Circular flow',C.red],['Structuring',C.orange],['New-account mule',C.blue]];
+    function hud(){
+      var s=sIdx,x=HX,y=VY,w=HW;
+      panel(x,y,w,120);
+      tx('DETECTOR',x+16,y+28,14,C.ink2,{f:MONO,w:500});
+      var st=['WATCHING',C.ink2];
+      if(mt>=7.5&&mt<11)st=['SCANNING',C.accent];else if(s>=1&&s<=3)st=mt>=TB[s-1]?['PATTERN FOUND',C.red]:['ANALYZING',C.accent];else if(s===4)st=['COMPLETE',C.ink];
+      var blink=(st[0]==='SCANNING'||st[0]==='ANALYZING')?.55+.45*Math.sin(mt*7):1;
+      tx('● '+st[0],x+w-16,y+28,14,st[1],{f:MONO,w:500,a:'right',al:blink});
+      var rows=[['Accounts watched',String(nodes.length),C.ink],['Transfers scanned',String(Math.round(edges.length*ez(mt/3))),C.ink],['Accounts flagged',String(flagCount()),flagCount()?C.red:C.ink]];
+      rows.forEach(function(r,i){tx(r[0],x+16,y+60+i*27,16,C.ink2);tx(r[1],x+w-16,y+60+i*27,20,r[2],{f:MONO,w:700,a:'right'})});
+      /* checklist */
+      var cy=y+130;panel(x,cy,w,114);
+      tx('PATTERNS IT CHECKS FOR',x+16,cy+26,13,C.ink2,{f:MONO,w:500});
+      pats.forEach(function(p,i){var yy=cy+54+i*26,done=mt>=TB[i],act=s===i+1&&!done;
+        g.strokeStyle=done?p[1]:(act?C.accent:C.grey);g.lineWidth=2;g.beginPath();g.arc(x+24,yy-5,8,0,6.283);g.stroke();
+        if(done){g.fillStyle=p[1];g.beginPath();g.arc(x+24,yy-5,8,0,6.283);g.fill();tx('✓',x+24,yy-4,12,'#0A121A',{w:700,a:'center',b:'middle'})}
+        tx(p[0],x+42,yy,16,done?C.ink:(act?C.ink:C.ink2),{w:done||act?500:400});
+        if(done)tx('FOUND',x+w-16,yy,12,p[1],{f:MONO,w:700,a:'right'});else if(act)tx('checking…',x+w-16,yy,13,C.accent,{f:MONO,a:'right',al:.55+.45*Math.sin(mt*7)})});
+      /* evidence */
+      var ey=y+254,eh=VH-254;panel(x,ey,w,eh);
+      if(s===0){tx('HOW IT WORKS',x+16,ey+26,13,C.ink2,{f:MONO,w:500});
+        [['1','Load every transfer as a network'],['2','Check it for 3 known patterns'],['3','Score each account and write down why']].forEach(function(r,i){var al=ez((mt-1-i*1.2)/.6),yy=ey+62+i*54;
+          g.globalAlpha=al;g.fillStyle=C.accent;g.beginPath();g.arc(x+28,yy-6,13,0,6.283);g.fill();tx(r[0],x+28,yy-5,15,'#0A121A',{w:700,f:MONO,a:'center',b:'middle'});
+          wrap(r[1],x+52,yy-1,w-68,17,C.ink,20);g.globalAlpha=1})}
+      if(s===1){tx('THE LOOP, HOP BY HOP',x+16,ey+26,13,C.ink2,{f:MONO,w:500});
+        ringEdges.forEach(function(e,i){if(mt<e.t0)return;var yy=ey+58+i*32,al=ez((mt-e.t0)/.4);
+          tx(e.time_,x+16,yy,15,C.ink2,{f:MONO,al:al});tx(e.a.id+' → '+e.b.id,x+78,yy,15,C.ink,{f:MONO,al:al});tx(money(e.amount),x+w-16,yy,15,C.red,{f:MONO,w:700,a:'right',al:al})});
+                if(mt>=TB[0]){var a2=ez((mt-TB[0])/.5);tx('WHY FLAGGED',x+16,ey+196,12,C.ink2,{f:MONO,w:500,al:0});wy(ey,'75 = 55 loop + 10 cross-border + 10 new account',a2)}}
+      if(s===2){tx('EACH PAYMENT vs THE $10,000 LINE',x+16,ey+26,13,C.ink2,{f:MONO,w:500});
+        var cx0=x+18,cy0=ey+176,chH=122,max=11000;
+        g.strokeStyle=C.line;g.lineWidth=1;g.beginPath();g.moveTo(cx0,cy0);g.lineTo(x+w-18,cy0);g.stroke();
+        for(var j=0;j<8;j++){var e=sE[j],k=ez((mt-e.t0-e.dd)/.5),h=e.amount/max*chH*k,bx=cx0+j*35;g.fillStyle=C.orange;g.fillRect(bx,cy0-h,26,h)}
+        var ly=cy0-10000/max*chH;g.setLineDash([6,4]);g.strokeStyle=C.red;g.lineWidth=2;g.beginPath();g.moveTo(cx0-4,ly);g.lineTo(x+w-14,ly);g.stroke();g.setLineDash([]);
+        tx('$10,000: banks must report',x+w-16,ly-6,13,C.red,{f:MONO,a:'right'});
+        if(mt>=34.4)tx('8 payments, all $9,050 to $9,890',x+16,ey+198,15,C.ink,{al:ez((mt-34.4)/.5)});
+        if(mt>=TB[1])wy(ey,'Hub 60 · Feeders 50 to 60 · Collector 50',ez((mt-TB[1])/.5),true)}
+      if(s===3){tx('WHERE THE MONEY WENT',x+16,ey+26,13,C.ink2,{f:MONO,w:500});
+        var L=[['In',money(31400),44.2+1.4,C.ink],['Out after 14 min',money(29830),50.4,C.blue],['Left behind',money(1570),50.4,C.ink2]];
+        L.forEach(function(r,i){var al=ez((mt-r[2])/.5),yy=ey+66+i*34;tx(r[0],x+16,yy,16,C.ink2,{al:al});tx(r[1],x+w-16,yy,20,r[3],{f:MONO,w:700,a:'right',al:al})});
+        if(mt>=50.6)tx('95% forwarded within 14 minutes',x+16,ey+186,15,C.ink,{al:ez((mt-50.6)/.5)});
+        if(mt>=TB[2])wy(ey,'60 = 50 pass-through + 10 account under 24 h',ez((mt-TB[2])/.5),true)}
+      if(s===4){tx('TOP FLAGGED ACCOUNTS',x+16,ey+26,13,C.ink2,{f:MONO,w:500});
+        var top=flagged.slice().sort(function(a,b){return b.score-a.score||a.id-b.id}).slice(0,6),nm={ring:'Circular flow',feeder:'Structuring',hub:'Structuring hub',collector:'Collector',mule:'New-account mule'};
+        top.forEach(function(n,i){var al=ez((mt-55-i*.35)/.4),yy=ey+60+i*29;tx(String(n.id),x+16,yy,15,C.ink,{f:MONO,al:al});tx(nm[n.role],x+80,yy,15,C.ink2,{al:al});
+          g.globalAlpha=al;g.fillStyle=roleCol[n.role];rr(x+w-52,yy-16,38,22,5);g.fill();g.globalAlpha=1;tx(String(n.score),x+w-33,yy-4,14,'#0A121A',{f:MONO,w:700,a:'center',b:'middle',al:al})})}}
+    function wy(ey,txt,al,low){var x=HX,w=HW,yy=ey+(low?210:206);g.globalAlpha=al;tx('WHY FLAGGED',x+16,yy-20,12,C.ink2,{f:MONO,w:500});tx(txt,x+16,yy,13,C.ink,{f:MONO});g.globalAlpha=1}
+    function wrap(s,x,y,maxw,sz,col,lh){g.font='400 '+sz+'px '+BODY;var ws=s.split(' '),ln='',yy=y;ws.forEach(function(w){var t=ln?ln+' '+w:w;if(g.measureText(t).width>maxw&&ln){tx(ln,x,yy,sz,col);yy+=lh;ln=w}else ln=t});tx(ln,x,yy,sz,col)}
+
+    /* captions */
+    var CAPS=[
+      [0,4.5,'Every dot is a bank account. Every arrow is money moving.','All of it looks normal.'],
+      [4.5,7.5,'But hidden in here, someone is laundering money.','You cannot see it by looking at one transfer at a time.'],
+      [7.5,11,'AegisGPU scans every transfer for suspicious patterns.','Real banks do this across millions of transfers a day.'],
+      [11,13.2,'Let us follow the money in this group.','Four accounts, four transfers.'],
+      [13.2,19.5,'A pays B. B pays C. C pays D. D pays…','Each hop skims about 3% off the top.'],
+      [19.5,26,'…A. The money ended up right back where it started.','Nobody sold anything. The only point is to hide where it came from.'],
+      [26,28.2,'Now a different trick.','US banks must report cash transactions over $10,000.'],
+      [28.2,35.4,'Eight accounts each send $9,000 to $9,900 to the same account.','Splitting money up to stay under the line is illegal in itself.'],
+      [35.4,42,'Then it all gets forwarded to one collector.',money(hc.amount)+' moved on, 95% of what came in.'],
+      [42,44.2,'One more: a brand-new account.','Scams send victims\u2019 money to accounts like this.'],
+      [44.2,49,'$31,400 arrives. The clock starts.','This account is only 2 hours old.'],
+      [49,54,'14 minutes later, 95% of it is gone.','Honest accounts rarely do that.'],
+      [54,60,flagged.length+' accounts flagged. Each one has a written reason.','Scores are plain sums an investigator can check by hand.'],
+      [60,66,'On 2 million transfers, the GPU version finishes 10.4x faster.','Same code on one Colab machine: 12.7 s on CPU, 1.2 s on GPU.']
+    ];
+    function chrome(){
+      var s=sIdx,h=HEAD[s];
+      tx(h[0],VX,44,15,C.accent,{f:MONO,w:500});
+      tx(h[1],VX,98,46,C.ink,{f:DISP,w:700});
+      tx('SYNTHETIC DATA · NOT REAL CUSTOMERS',SW-20,44,13,C.ink2,{f:MONO,a:'right'});
+      CAPS.forEach(function(c){if(mt<c[0]||mt>=c[1])return;var al=Math.min(ez((mt-c[0])/.45),ez((c[1]-mt)/.45));
+        tx(c[2],SW/2,654,29,C.ink,{w:500,a:'center',al:al});tx(c[3],SW/2,690,20,C.ink2,{a:'center',al:al})});
+      g.fillStyle='#16222F';g.fillRect(0,SH-5,SW,5);g.fillStyle=C.accent;g.fillRect(0,SH-5,SW*mt/T,5);
+      g.fillStyle=C.bg;SC.forEach(function(c,i){if(i)g.fillRect(SW*c.a/T-1,SH-5,2,5)})}
+
+    function frame(){
+      g.setTransform(mscale,0,0,mscale,0,0);g.fillStyle=C.bg;g.fillRect(0,0,SW,SH);
+      setCam();drawWorld();hud();chrome();
+      var chips=el('mvchips').children;for(var i=0;i<chips.length;i++){if(i===sIdx)chips[i].setAttribute('aria-current','step');else chips[i].removeAttribute('aria-current')}}
+    ringEdges.forEach(function(e,i){e.time_=ringTime[i]});
+    /* controls */
+    function fitMv(){var w=mv.clientWidth||SW,d=Math.min(window.devicePixelRatio||1,2);mscale=w*d/SW;mv.width=Math.round(w*d);mv.height=Math.round(w*d*SH/SW)}
+    function setPlay(v){mplay=v;el('mvplay').textContent=v?'Pause':'Play'}
+    function seek(t){mt=Math.max(0,Math.min(T-.01,t));frame()}
+    SC.forEach(function(c,i){var b=document.createElement('button');b.type='button';b.className='chip wide';b.textContent=c.n;b.addEventListener('click',function(){seek(c.a+.01)});el('mvchips').appendChild(b)});
+    el('mvplay').addEventListener('click',function(){setPlay(!mplay)});
+    el('mvre').addEventListener('click',function(){seek(0);setPlay(true)});
+    var wrapEl=el('mvwrap'),fsBtn=el('mvfs');
+    fsBtn.addEventListener('click',function(){var d=document;if(d.fullscreenElement||d.webkitFullscreenElement){(d.exitFullscreen||d.webkitExitFullscreen).call(d)}else{var f=wrapEl.requestFullscreen||wrapEl.webkitRequestFullscreen;if(f)f.call(wrapEl)}});
+    if(!(wrapEl.requestFullscreen||wrapEl.webkitRequestFullscreen))fsBtn.hidden=true;
+    var idleT=null;function wake(){wrapEl.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(function(){if(document.fullscreenElement||document.webkitFullscreenElement)wrapEl.classList.add('idle')},2500)}
+    wrapEl.addEventListener('mousemove',wake);document.addEventListener('fullscreenchange',function(){fitMv();wake();frame()});
+    document.addEventListener('keydown',function(e){if(e.key===' '&&e.target===document.body&&document.querySelector('#mvwrap:hover,#mvwrap:fullscreen')){e.preventDefault();setPlay(!mplay)}});
+    window.addEventListener('resize',function(){fitMv();frame()});
+    function mtick(ts){if(lastTs==null)lastTs=ts;var dt=Math.min(.1,(ts-lastTs)/1000);lastTs=ts;
+      if(mplay){mt+=dt;if(mt>=T)mt=0}
+      if(mplay||mtick.dirty!==false){frame()}requestAnimationFrame(mtick)}
+    fitMv();setPlay(mplay);frame();requestAnimationFrame(mtick);
+    window.__mv={seek:seek,pause:function(){setPlay(false)}};
+    if(document.fonts&&document.fonts.ready)document.fonts.ready.then(frame);
+  })();
+
+  fit();render();requestAnimationFrame(tick);
+  if(document.fonts&&document.fonts.ready)document.fonts.ready.then(draw);
+})();
+</script>
+</body>
+</html>
